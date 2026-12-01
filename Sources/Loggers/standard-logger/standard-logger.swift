@@ -1,5 +1,4 @@
 import Foundation
-import Milieu
 import Writers
 
 public actor StandardLogger {
@@ -16,55 +15,6 @@ public actor StandardLogger {
         self.minimumLevel = minimumLevel
     }
     
-    public init(
-        name: String,
-        minimumLevel: LogLevel = .info,
-        writeMode: StandardLoggerWriteMode = .append
-    ) throws {
-        let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("api-logs")
-        .appendingPathComponent("\(name).log")
-
-        self.fileHandle = try Self.makeFileHandle(for: url, writeMode: writeMode)
-        self.minimumLevel = minimumLevel
-    }
-
-    public init(
-        name: String?,
-        minimumLevel: LogLevel = .info,
-        writeMode: StandardLoggerWriteMode = .append
-    ) throws {
-        guard let name else {
-            throw StandardLoggerError.appNameEmpty
-        }
-        try self.init(name: name, minimumLevel: minimumLevel, writeMode: writeMode)
-    }
-
-    @available(*, message: "Deprecation: use other init(name:) init(symbol:) methods instead")
-    public init(for applicationName: String, minimumLevel: LogLevel = .info) throws {
-        try self.init(name: applicationName, minimumLevel: minimumLevel)
-    }
-
-    public init(
-        symbol: String = "APP_NAME",
-        minimumLevel: LogLevel = .info,
-        writeMode: StandardLoggerWriteMode = .append
-    ) throws {
-        let name = try EnvironmentExtractor.value(.symbol(symbol))
-        try self.init(name: name, minimumLevel: minimumLevel, writeMode: writeMode)
-    }
-
-    public init(
-        symbol: String?,
-        minimumLevel: LogLevel = .info,
-        writeMode: StandardLoggerWriteMode = .append
-    ) throws {
-        guard let symbol else {
-            throw StandardLoggerError.symbolResolvedToNull
-        }
-        try self.init(symbol: symbol, minimumLevel: minimumLevel, writeMode: writeMode)
-    }
-
     deinit {
         try? fileHandle?.close()
     }
