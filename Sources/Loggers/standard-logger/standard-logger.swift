@@ -1,18 +1,40 @@
 import Foundation
+import IO
 import Writers
 
 public actor StandardLogger {
     public var minimumLevel: LogLevel
     public var onError: ((Error) -> Void)?
     private var fileHandle: FileHandle?
-    
+
+    private var url: URL
+    private let rotation: Rotation?
+
+    /// The day the open file's lines belong to, and its size.
+    private var day: String
+    private var bytes: Int
+
+    /// With `rotation`, the file is archived (see `Rotation`) when the day
+    /// changes or it would grow past the size limit; without, it only grows.
     public init(
         logFileURL: URL,
         minimumLevel: LogLevel = .info,
-        writeMode: StandardLoggerWriteMode = .append
+        writeMode: StandardLoggerWriteMode = .append,
+        rotation: Rotation? = nil
     ) throws {
         self.fileHandle = try Self.makeFileHandle(for: logFileURL, writeMode: writeMode)
         self.minimumLevel = minimumLevel
+        self.url = logFileURL
+        self.rotation = rotation
+
+        // A file kept from an earlier day (a restart after midnight) still
+        // belongs to that day, so the first write today archives it.
+        let snapshot = try? FileInspector(logFileURL).inspect()
+        let now = Date()
+        self.bytes = snapshot?.byteCount ?? 0
+        self.day = rotation?.day(
+            (self.bytes > 0 ? snapshot?.modifiedAt : nil) ?? now
+        ) ?? ""
     }
     
     deinit {
@@ -22,21 +44,31 @@ public actor StandardLogger {
     public func configure(logFileURL: URL, writeMode: StandardLoggerWriteMode = .append) async throws {
         try fileHandle?.close()
         fileHandle = try Self.makeFileHandle(for: logFileURL, writeMode: writeMode)
+        url = logFileURL
+        bytes = (try? FileInspector(logFileURL).inspect().byteCount) ?? 0
+        day = rotation?.day(Date()) ?? ""
     }
     
     public func log(_ message: String, level: LogLevel = .info) async {
         guard level >= minimumLevel else { return }
 
-        let ts   = Self.sharedFormatter.value.string(from: Date())
+        let now  = Date()
+        let ts   = Self.sharedFormatter.value.string(from: now)
         let line = "[\(ts)] [\(level.label)] \(message)\n"
         guard let data = line.data(using: String.Encoding.utf8) else {
             onError?(StandardLoggerError.failedToWriteLog("UTF-8 encoding failed"))
             return
         }
 
+        rotateIfNeeded(
+            adding: data.count,
+            now: now
+        )
+
         do {
             if let fh = fileHandle {
                 try fh.write(contentsOf: data)
+                bytes += data.count
             } else {
                 FileHandle.standardOutput.write(data)
             }
@@ -109,6 +141,75 @@ public actor StandardLogger {
         }
 
         return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
+    /// Archives the open file when the day changed or `adding` bytes would pass
+    /// the size limit, then continues in a fresh file at the same path.
+    /// Compression and pruning run off the logger.
+    private func rotateIfNeeded(
+        adding count: Int,
+        now: Date
+    ) {
+        guard let rotation, fileHandle != nil else {
+            return
+        }
+
+        let today = rotation.day(now)
+        let newDay = rotation.daily && today != day
+        let tooLarge = rotation.maximumBytes.map { bytes > 0 && bytes + count > $0 } ?? false
+
+        guard newDay || tooLarge else {
+            return
+        }
+
+        guard bytes > 0 else {
+            day = today
+            return
+        }
+
+        do {
+            try fileHandle?.close()
+            fileHandle = nil
+
+            let archived = LogArchive.destination(
+                for: url,
+                day: day
+            )
+
+            try FileSystem.default.directory.create(
+                archived.deletingLastPathComponent()
+            )
+            try FileSystem.default.move(
+                url,
+                to: archived
+            )
+
+            fileHandle = try Self.makeFileHandle(
+                for: url,
+                writeMode: .append
+            )
+            bytes = 0
+            day = today
+
+            let stem = url.deletingPathExtension().lastPathComponent
+
+            Task.detached(priority: .utility) {
+                LogArchive.finish(
+                    archived: archived,
+                    stem: stem,
+                    rotation: rotation
+                )
+            }
+        } catch {
+            onError?(StandardLoggerError.failedToWriteLog("rotation failed: \(error.localizedDescription)"))
+
+            if fileHandle == nil {
+                fileHandle = try? Self.makeFileHandle(
+                    for: url,
+                    writeMode: .append
+                )
+            }
+        }
     }
 
     public func setLevel(to level: LogLevel) {

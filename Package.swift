@@ -32,6 +32,8 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/swift-lco/Milieu.git", branch: "master"),
         .package(url: "https://github.com/swift-lco/Writers.git", branch: "master"),
+        .package(url: "https://github.com/swift-lco/IO.git", branch: "master"),
+        .package(url: "https://github.com/swift-lco/Readers.git", branch: "master"),
         .package(url: "https://github.com/swift-lco/Primitives.git", branch: "master"),
     ],
     targets: [
@@ -40,6 +42,8 @@ let package = Package(
             dependencies: [
                 .product(name: "Milieu", package: "Milieu"),
                 .product(name: "Writers", package: "Writers"),
+                .product(name: "IO", package: "IO"),
+                .product(name: "Readers", package: "Readers"),
             ]
         ),
         .target(
